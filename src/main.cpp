@@ -161,8 +161,6 @@ const char *cardinalForBearing(int bearing) {
 
 void drawHeadingScale() {
   display->fillRect(0, 0, 320, 42, RGB565_BLACK);
-  display->setTextSize(1);
-
   const bool moving = isMoving();
   const double course = moving ? gps.course.deg() : 0.0;
   display->drawFastHLine(8, 35, 304, RGB565_DARKSLATEGRAY);
@@ -178,9 +176,12 @@ void drawHeadingScale() {
     display->drawFastVLine(x, 35 - tickHeight, tickHeight,
                            major ? RGB565_WHITE : RGB565_DARKGRAY);
     if (major) {
+      const char *label = cardinalForBearing(bearing);
+      display->setTextSize(3);
       display->setTextColor(RGB565_WHITE);
-      display->setCursor(x - 4, 2);
-      display->print(cardinalForBearing(bearing));
+      const int labelWidth = strlen(label) * 18;
+      display->setCursor(x - labelWidth / 2, 1);
+      display->print(label);
     }
   }
 
@@ -222,17 +223,17 @@ void drawDrivingScreen() {
 
   display->setTextColor(RGB565_WHITE);
   display->setTextSize(6);
-  char speedText[8];
-  const unsigned speed = gps.speed.isValid() && gps.speed.age() < kFixFreshMs
-                             ? static_cast<unsigned>(lround(gps.speed.kmph()))
-                             : 0;
-  snprintf(speedText, sizeof(speedText), "%u", speed);
+  char speedText[16];
+  const double speed = gps.speed.isValid() && gps.speed.age() < kFixFreshMs
+                           ? gps.speed.kmph()
+                           : 0.0;
+  snprintf(speedText, sizeof(speedText), "%.1f", speed);
   const int speedWidth = strlen(speedText) * 36;
-  display->setCursor(204 - speedWidth / 2, 54);
+  display->setCursor(170 - speedWidth / 2, 68);
   display->print(speedText);
   display->setTextSize(2);
   display->setTextColor(RGB565_CYAN);
-  display->setCursor(253, 99);
+  display->setCursor(253, 100);
   display->print("km/h");
 
   if (hasRecentFix()) {
