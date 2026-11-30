@@ -1,0 +1,391 @@
+#include <Arduino.h>
+#include <Arduino_GFX_Library.h>
+#include <TinyGPSPlus.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifndef GPS_BAUD
+#define GPS_BAUD 38400
+#endif
+
+namespace {
+constexpr int kDisplayPowerPin = 15;
+constexpr int kBacklightPin = 38;
+constexpr int kGpsRxPin = 44;
+constexpr int kGpsTxPin = 43;
+constexpr double kMovingSpeedKmph = 2.0;
+constexpr uint32_t kFixFreshMs = 5000;
+constexpr uint8_t kMaxSatellites = 32;
+constexpr size_t kNmeaLineSize = 180;
+
+struct Satellite {
+  uint8_t id = 0;
+  int8_t elevation = 0;
+  uint16_t azimuth = 0;
+  int8_t signalDbHz = -1;
+};
+
+TinyGPSPlus gps;
+Satellite satellites[kMaxSatellites];
+uint8_t satelliteCount = 0;
+uint8_t satelliteIdsUsed[kMaxSatellites];
+uint8_t satelliteUsedCount = 0;
+uint8_t satellitesInView = 0;
+uint32_t lastGsvMs = 0;
+uint32_t lastGsaMs = 0;
+char nmeaLine[kNmeaLineSize];
+size_t nmeaLineLength = 0;
+
+Arduino_DataBus *displayBus = new Arduino_ESP32PAR8(
+    7 /* DC */, 6 /* CS */, 8 /* WR */, 9 /* RD */,
+    39 /* D0 */, 40 /* D1 */, 41 /* D2 */, 42 /* D3 */,
+    45 /* D4 */, 46 /* D5 */, 47 /* D6 */, 48 /* D7 */);
+
+Arduino_GFX *display = new Arduino_ST7789(
+    displayBus, 5 /* RST */, 1 /* landscape rotation */, true /* IPS */,
+    170 /* panel width */, 320 /* panel height */,
+    35 /* column offset 1 */, 0 /* row offset 1 */,
+    35 /* column offset 2 */, 0 /* row offset 2 */);
+
+bool isSatelliteUsed(uint8_t id) {
+  for (uint8_t i = 0; i < satelliteUsedCount; ++i) {
+    if (satelliteIdsUsed[i] == id) return true;
+  }
+  return false;
+}
+
+void parseGsv(char **fields, size_t fieldCount) {
+  if (fieldCount < 4) return;
+  const int messageNumber = atoi(fields[2]);
+  satellitesInView = static_cast<uint8_t>(atoi(fields[3]));
+  lastGsvMs = millis();
+  if (messageNumber == 1) satelliteCount = 0;
+
+  for (size_t i = 4; i + 3 < fieldCount; i += 4) {
+    const int id = atoi(fields[i]);
+    if (id <= 0 || id > 255) continue;
+
+    uint8_t slot = satelliteCount;
+    for (uint8_t j = 0; j < satelliteCount; ++j) {
+      if (satellites[j].id == id) {
+        slot = j;
+        break;
+      }
+    }
+    if (slot >= kMaxSatellites) continue;
+    if (slot == satelliteCount) ++satelliteCount;
+
+    satellites[slot].id = static_cast<uint8_t>(id);
+    satellites[slot].elevation = static_cast<int8_t>(atoi(fields[i + 1]));
+    satellites[slot].azimuth = static_cast<uint16_t>(atoi(fields[i + 2]));
+    satellites[slot].signalDbHz = fields[i + 3][0]
+                                      ? static_cast<int8_t>(atoi(fields[i + 3]))
+                                      : -1;
+  }
+}
+
+void parseGsa(char **fields, size_t fieldCount) {
+  satelliteUsedCount = 0;
+  lastGsaMs = millis();
+  for (size_t i = 3; i < fieldCount && i < 15; ++i) {
+    const int id = atoi(fields[i]);
+    if (id <= 0 || id > 255 || satelliteUsedCount >= kMaxSatellites) continue;
+    satelliteIdsUsed[satelliteUsedCount++] = static_cast<uint8_t>(id);
+  }
+}
+
+void parseNmeaLine(char *line) {
+  if (line[0] != '$') return;
+  char *checksum = strchr(line, '*');
+  if (checksum) *checksum = '\0';
+
+  char *fields[24];
+  size_t fieldCount = 1;
+  fields[0] = line + 1;
+  for (char *p = fields[0]; *p; ++p) {
+    if (*p == ',') {
+      *p = '\0';
+      if (fieldCount < sizeof(fields) / sizeof(fields[0])) {
+        fields[fieldCount++] = p + 1;
+      }
+    }
+  }
+
+  const size_t typeLength = strlen(fields[0]);
+  if (typeLength < 3) return;
+  const char *type = fields[0] + typeLength - 3;
+  if (strcmp(type, "GSV") == 0) parseGsv(fields, fieldCount);
+  if (strcmp(type, "GSA") == 0) parseGsa(fields, fieldCount);
+}
+
+void collectNmeaCharacter(char c) {
+  if (c == '$') {
+    nmeaLineLength = 0;
+    nmeaLine[nmeaLineLength++] = c;
+    return;
+  }
+  if (nmeaLineLength == 0) return;
+
+  if (c == '\n') {
+    nmeaLine[nmeaLineLength] = '\0';
+    parseNmeaLine(nmeaLine);
+    nmeaLineLength = 0;
+    return;
+  }
+
+  if (nmeaLineLength < sizeof(nmeaLine) - 1) {
+    nmeaLine[nmeaLineLength++] = c;
+  } else {
+    nmeaLineLength = 0;
+  }
+}
+
+bool hasRecentFix() {
+  return gps.location.isValid() && gps.location.age() < kFixFreshMs;
+}
+
+bool isMoving() {
+  return hasRecentFix() && gps.speed.isValid() &&
+         gps.speed.age() < kFixFreshMs &&
+         gps.speed.kmph() >= kMovingSpeedKmph && gps.course.isValid() &&
+         gps.course.age() < kFixFreshMs;
+}
+
+const char *cardinalForBearing(int bearing) {
+  static const char *const directions[] = {
+      "N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+  return directions[((bearing + 22) / 45) % 8];
+}
+
+void drawHeadingScale() {
+  display->fillRect(0, 0, 320, 42, RGB565_BLACK);
+  display->setTextSize(1);
+
+  const bool moving = isMoving();
+  const double course = moving ? gps.course.deg() : 0.0;
+  display->drawFastHLine(8, 35, 304, RGB565_DARKSLATEGRAY);
+  for (int bearing = 0; bearing < 360; bearing += 15) {
+    double delta = bearing - course;
+    while (delta < -180.0) delta += 360.0;
+    while (delta > 180.0) delta -= 360.0;
+    const int x = 160 + static_cast<int>(lround(delta * 2.0));
+    if (x < 8 || x > 312) continue;
+
+    const bool major = (bearing % 45) == 0;
+    const int tickHeight = major ? 11 : ((bearing % 30) == 0 ? 7 : 4);
+    display->drawFastVLine(x, 35 - tickHeight, tickHeight,
+                           major ? RGB565_WHITE : RGB565_DARKGRAY);
+    if (major) {
+      display->setTextColor(RGB565_WHITE);
+      display->setCursor(x - 4, 2);
+      display->print(cardinalForBearing(bearing));
+    }
+  }
+
+  if (moving) {
+    display->fillTriangle(160, 38, 155, 29, 165, 29, RGB565_CYAN);
+  }
+}
+
+void drawSatelliteIcon(int x, int y, uint16_t color) {
+  display->fillCircle(x, y, 3, color);
+  display->drawLine(x - 3, y + 2, x - 8, y + 7, color);
+  display->drawLine(x + 3, y - 2, x + 8, y - 7, color);
+  display->drawLine(x - 8, y + 7, x - 11, y + 4, color);
+  display->drawLine(x + 8, y - 7, x + 11, y - 4, color);
+}
+
+uint32_t satellitesUsed() {
+  if (gps.satellites.isValid() && gps.satellites.age() < kFixFreshMs) {
+    return gps.satellites.value();
+  }
+  if (lastGsaMs && millis() - lastGsaMs < kFixFreshMs) return satelliteUsedCount;
+  return 0;
+}
+
+void drawDrivingScreen() {
+  display->fillScreen(RGB565_BLACK);
+  drawHeadingScale();
+
+  const uint32_t used = satellitesUsed();
+  drawSatelliteIcon(23, 83, RGB565_GREENYELLOW);
+  display->setTextColor(RGB565_GREENYELLOW);
+  display->setTextSize(2);
+  display->setCursor(11, 100);
+  display->printf("%lu", static_cast<unsigned long>(used));
+  display->setTextSize(1);
+  display->setCursor(11, 119);
+  display->setTextColor(RGB565_DARKGRAY);
+  display->print("SAT");
+
+  display->setTextColor(RGB565_WHITE);
+  display->setTextSize(6);
+  char speedText[8];
+  const unsigned speed = gps.speed.isValid() && gps.speed.age() < kFixFreshMs
+                             ? static_cast<unsigned>(lround(gps.speed.kmph()))
+                             : 0;
+  snprintf(speedText, sizeof(speedText), "%u", speed);
+  const int speedWidth = strlen(speedText) * 36;
+  display->setCursor(204 - speedWidth / 2, 54);
+  display->print(speedText);
+  display->setTextSize(2);
+  display->setTextColor(RGB565_CYAN);
+  display->setCursor(253, 99);
+  display->print("km/h");
+
+  if (hasRecentFix()) {
+    const double lat = gps.location.lat();
+    const double lon = gps.location.lng();
+    display->setTextSize(1);
+    display->setTextColor(RGB565_DARKGRAY);
+    if (gps.time.isValid()) {
+      display->setCursor(72, 157);
+      display->printf("%02u:%02uZ  %.5f%c %.5f%c",
+                      static_cast<unsigned>(gps.time.hour()),
+                      static_cast<unsigned>(gps.time.minute()),
+                      fabs(lat), lat >= 0 ? 'N' : 'S',
+                      fabs(lon), lon >= 0 ? 'E' : 'W');
+    } else {
+      display->setCursor(96, 157);
+      display->printf("%.5f%c %.5f%c",
+                      fabs(lat), lat >= 0 ? 'N' : 'S',
+                      fabs(lon), lon >= 0 ? 'E' : 'W');
+    }
+  }
+}
+
+void drawSkyPlot() {
+  constexpr int centerX = 92;
+  constexpr int centerY = 100;
+  constexpr int radius = 65;
+  const uint16_t grid = RGB565_DARKSLATEGRAY;
+
+  display->drawCircle(centerX, centerY, radius, grid);
+  display->drawCircle(centerX, centerY, radius * 2 / 3, grid);
+  display->drawCircle(centerX, centerY, radius / 3, grid);
+  display->drawFastHLine(centerX - radius, centerY, radius * 2, grid);
+  display->drawFastVLine(centerX, centerY - radius, radius * 2, grid);
+  display->setTextSize(1);
+  display->setTextColor(RGB565_DARKGRAY);
+  display->setCursor(centerX - 3, centerY - radius - 9);
+  display->print("N");
+  display->setCursor(centerX + radius + 2, centerY - 3);
+  display->print("E");
+  display->setCursor(centerX - 3, centerY + radius + 1);
+  display->print("S");
+  display->setCursor(centerX - radius - 9, centerY - 3);
+  display->print("W");
+
+  if (!lastGsvMs || millis() - lastGsvMs >= kFixFreshMs) return;
+
+  for (uint8_t i = 0; i < satelliteCount; ++i) {
+    const Satellite &satellite = satellites[i];
+    const double azimuthRadians = satellite.azimuth * DEG_TO_RAD;
+    const double distance = radius * (90 - satellite.elevation) / 90.0;
+    const int x = centerX + static_cast<int>(lround(distance * sin(azimuthRadians)));
+    const int y = centerY - static_cast<int>(lround(distance * cos(azimuthRadians)));
+    const bool used = isSatelliteUsed(satellite.id);
+    const uint16_t color = used ? RGB565_GREENYELLOW
+                                : (satellite.signalDbHz >= 20 ? RGB565_ORANGE : RGB565_DARKGRAY);
+    display->fillCircle(x, y, 5, color);
+    display->setTextSize(1);
+    display->setTextColor(RGB565_WHITE);
+    display->setCursor(x + 6, y - 4);
+    display->printf("%u", satellite.id);
+  }
+}
+
+void drawAcquisitionScreen(uint32_t gpsBytesPerSecond) {
+  display->fillScreen(RGB565_BLACK);
+  display->setTextSize(1);
+  display->setTextColor(RGB565_CYAN);
+  display->setCursor(8, 5);
+  display->print("SEARCHING");
+  display->setTextColor(RGB565_WHITE);
+  display->setCursor(87, 5);
+  if (lastGsvMs && millis() - lastGsvMs < kFixFreshMs) {
+    display->printf("IN VIEW %u", satellitesInView);
+  } else {
+    display->print("IN VIEW --");
+  }
+  display->setCursor(226, 5);
+  display->printf("USED %lu", static_cast<unsigned long>(satellitesUsed()));
+  display->drawFastHLine(8, 17, 304, RGB565_DARKSLATEGRAY);
+
+  drawSkyPlot();
+
+  display->setTextColor(RGB565_GREENYELLOW);
+  display->fillCircle(190, 43, 4, RGB565_GREENYELLOW);
+  display->setCursor(199, 39);
+  display->print("USED");
+  display->setTextColor(RGB565_ORANGE);
+  display->fillCircle(252, 43, 4, RGB565_ORANGE);
+  display->setCursor(261, 39);
+  display->print("SEEN");
+
+  if (gps.time.isValid()) {
+    display->setTextColor(RGB565_DARKGRAY);
+    display->setCursor(205, 148);
+    display->printf("UTC %02u:%02u",
+                    static_cast<unsigned>(gps.time.hour()),
+                    static_cast<unsigned>(gps.time.minute()));
+  }
+  display->setTextColor(RGB565_DARKGRAY);
+  display->setCursor(205, 160);
+  display->printf("%lu B/s", static_cast<unsigned long>(gpsBytesPerSecond));
+}
+
+void drawScreen(uint32_t gpsBytesPerSecond) {
+  if (hasRecentFix()) {
+    drawDrivingScreen();
+  } else {
+    drawAcquisitionScreen(gpsBytesPerSecond);
+  }
+}
+}  // namespace
+
+void setup() {
+  Serial.begin(115200);
+  Serial1.begin(GPS_BAUD, SERIAL_8N1, kGpsRxPin, kGpsTxPin);
+  delay(250);
+
+  pinMode(kDisplayPowerPin, OUTPUT);
+  digitalWrite(kDisplayPowerPin, HIGH);
+  pinMode(kBacklightPin, OUTPUT);
+  digitalWrite(kBacklightPin, HIGH);
+
+  if (!display->begin()) {
+    Serial.println("LCD initialization failed");
+    return;
+  }
+
+  display->fillScreen(RGB565_BLACK);
+  Serial.println("GPS display ready; raw GPS data follows on USB serial at 115200 baud.");
+  Serial.printf("GPS UART: RX GPIO%d, TX GPIO%d, %d baud\r\n",
+                kGpsRxPin, kGpsTxPin, GPS_BAUD);
+}
+
+void loop() {
+  static uint32_t lastReport = millis();
+  static uint32_t gpsBytes = 0;
+
+  while (Serial1.available() > 0) {
+    const char incoming = static_cast<char>(Serial1.read());
+    gps.encode(incoming);
+    collectNmeaCharacter(incoming);
+    Serial.write(static_cast<uint8_t>(incoming));
+    ++gpsBytes;
+  }
+
+  while (Serial.available() > 0) {
+    Serial1.write(static_cast<uint8_t>(Serial.read()));
+  }
+
+  if (millis() - lastReport >= 1000) {
+    lastReport += 1000;
+    drawScreen(gpsBytes);
+    gpsBytes = 0;
+  }
+}
