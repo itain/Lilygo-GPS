@@ -11,6 +11,9 @@
 #endif
 
 namespace {
+constexpr int kDisplayWidth = 320;
+constexpr int kDisplayHeight = 170;
+constexpr int kSpeedCenterX = 170;
 constexpr int kDisplayPowerPin = 15;
 constexpr int kBacklightPin = 38;
 constexpr int kGpsRxPin = 44;
@@ -50,7 +53,8 @@ Arduino_DataBus *displayBus = new Arduino_ESP32PAR8(
 
 Arduino_GFX *display = new Arduino_ST7789(
     displayBus, 5 /* RST */, 1 /* landscape rotation */, true /* IPS */,
-    170 /* panel width */, 320 /* panel height */,
+    kDisplayHeight /* panel width before rotation */,
+    kDisplayWidth /* panel height before rotation */,
     35 /* column offset 1 */, 0 /* row offset 1 */,
     35 /* column offset 2 */, 0 /* row offset 2 */);
 
@@ -165,7 +169,7 @@ const char *cardinalForBearing(int bearing) {
 }
 
 void drawHeadingScale() {
-  display->fillRect(0, 0, 320, 42, RGB565_BLACK);
+  display->fillRect(0, 0, kDisplayWidth, 42, RGB565_BLACK);
   const bool moving = isMoving();
   const double course = moving ? gps.course.deg() : 0.0;
   display->drawFastHLine(8, 35, 304, RGB565_DARKSLATEGRAY);
@@ -183,13 +187,14 @@ void drawHeadingScale() {
                            major ? headingColor : RGB565_DARKGRAY);
     if (major) {
       const char *label = cardinalForBearing(bearing);
-      const bool diagonal = strlen(label) == 2;
+      const size_t labelLength = strlen(label);
+      const bool diagonal = labelLength == 2;
       const uint8_t textSize = diagonal ? kDiagonalTextSize : kCardinalTextSize;
-      const int labelWidth = strlen(label) * kFontCellWidth * textSize;
+      const int labelWidth = labelLength * kFontCellWidth * textSize;
       const int labelTop = kHeadingLabelTop +
                            (kCardinalTextSize - textSize) * kFontCellHeight;
       const int labelLeft = x - labelWidth / 2;
-      if (labelLeft < 0 || labelLeft + labelWidth > 320) continue;
+      if (labelLeft < 0 || labelLeft + labelWidth > kDisplayWidth) continue;
       display->setTextSize(textSize);
       display->setTextColor(headingColor);
       display->setCursor(labelLeft, labelTop);
@@ -241,7 +246,7 @@ void drawDrivingScreen() {
                            : 0.0;
   snprintf(speedText, sizeof(speedText), "%.1f", speed);
   const int speedWidth = strlen(speedText) * 36;
-  display->setCursor(170 - speedWidth / 2, 68);
+  display->setCursor(kSpeedCenterX - speedWidth / 2, 68);
   display->print(speedText);
   display->setTextSize(2);
   display->setTextColor(RGB565_CYAN);
