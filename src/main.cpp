@@ -19,6 +19,11 @@ constexpr double kMovingSpeedKmph = 2.0;
 constexpr uint32_t kFixFreshMs = 5000;
 constexpr uint8_t kMaxSatellites = 32;
 constexpr size_t kNmeaLineSize = 180;
+constexpr uint8_t kCardinalTextSize = 3;
+constexpr uint8_t kDiagonalTextSize = 2;
+constexpr int kFontCellWidth = 6;
+constexpr int kFontCellHeight = 8;
+constexpr int kHeadingLabelTop = 1;
 
 struct Satellite {
   uint8_t id = 0;
@@ -173,14 +178,21 @@ void drawHeadingScale() {
 
     const bool major = (bearing % 45) == 0;
     const int tickHeight = major ? 11 : ((bearing % 30) == 0 ? 7 : 4);
+    const uint16_t headingColor = moving ? RGB565_WHITE : RGB565_DARKGRAY;
     display->drawFastVLine(x, 35 - tickHeight, tickHeight,
-                           major ? RGB565_WHITE : RGB565_DARKGRAY);
+                           major ? headingColor : RGB565_DARKGRAY);
     if (major) {
       const char *label = cardinalForBearing(bearing);
-      display->setTextSize(3);
-      display->setTextColor(RGB565_WHITE);
-      const int labelWidth = strlen(label) * 18;
-      display->setCursor(x - labelWidth / 2, 1);
+      const bool diagonal = strlen(label) == 2;
+      const uint8_t textSize = diagonal ? kDiagonalTextSize : kCardinalTextSize;
+      const int labelWidth = strlen(label) * kFontCellWidth * textSize;
+      const int labelTop = kHeadingLabelTop +
+                           (kCardinalTextSize - textSize) * kFontCellHeight;
+      const int labelLeft = x - labelWidth / 2;
+      if (labelLeft < 0 || labelLeft + labelWidth > 320) continue;
+      display->setTextSize(textSize);
+      display->setTextColor(headingColor);
+      display->setCursor(labelLeft, labelTop);
       display->print(label);
     }
   }
