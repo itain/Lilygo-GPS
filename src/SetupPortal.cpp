@@ -2,9 +2,18 @@
 
 #include <WiFi.h>
 #include <stdlib.h>
+#include <string.h>
 
-const char kSetupWifiSsid[] = "GPS-Display-Setup";
-const char kSetupWifiPassword[] = "GPSsetup26";
+#ifndef SETUP_WIFI_SSID
+#define SETUP_WIFI_SSID "GPS-Display-Setup"
+#endif
+
+#ifndef SETUP_WIFI_PASSWORD
+#define SETUP_WIFI_PASSWORD "GPSsetup26"
+#endif
+
+const char *const kSetupWifiSsid = SETUP_WIFI_SSID;
+const char *const kSetupWifiPassword = SETUP_WIFI_PASSWORD;
 
 namespace {
 const char kSetupPage[] PROGMEM = R"HTML(
@@ -119,9 +128,18 @@ SetupPortal::SetupPortal() : server_(80) {
 
 bool SetupPortal::begin(AppConfig &config) {
   if (active_) return true;
+  if (!kSetupWifiSsid || strlen(kSetupWifiSsid) == 0 ||
+      strlen(kSetupWifiSsid) > 32) {
+    return false;
+  }
+
+  const char *password = kSetupWifiPassword;
+  if (password && password[0] == '\0') password = nullptr;
+  if (password && (strlen(password) < 8 || strlen(password) > 63)) return false;
+
   config_ = &config;
   WiFi.mode(WIFI_AP);
-  if (!WiFi.softAP(kSetupWifiSsid, kSetupWifiPassword)) {
+  if (!WiFi.softAP(kSetupWifiSsid, password, 1, false, 1)) {
     WiFi.mode(WIFI_OFF);
     config_ = nullptr;
     return false;
@@ -146,6 +164,10 @@ void SetupPortal::handleClient() {
 
 bool SetupPortal::isActive() const {
   return active_;
+}
+
+bool SetupPortal::hasClient() const {
+  return active_ && WiFi.softAPgetStationNum() > 0;
 }
 
 bool SetupPortal::takeConfigChanged() {

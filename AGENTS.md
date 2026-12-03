@@ -17,8 +17,9 @@ moving. Future hardware may add a barometer and a magnetometer.
 - `TinyGPSPlus` is included as the initial NMEA parser dependency.
 - `Arduino_GFX` drives the built-in ST7789 display in landscape (320 × 170).
   The project must initialize display power (GPIO 15) and backlight (GPIO 38).
-- No button is required for configuration: a password-protected Wi-Fi setup AP
-  starts at boot and closes after 10 minutes.
+- No button is required for configuration: the Wi-Fi setup AP starts at boot
+  and accepts one connected client. It closes after 10 minutes if no client is
+  connected; an active client keeps it open until disconnecting.
 - GPS UART monitoring uses GPIO44 (ESP32 RX) and GPIO43 (ESP32 TX), at 9600
   baud in the current PlatformIO configuration. TinyGPSPlus parses NMEA; raw
   receiver bytes are also bridged to USB serial at 115200 baud. While acquiring
@@ -42,9 +43,12 @@ moving. Future hardware may add a barometer and a magnetometer.
 
 ## Configuration
 
-- Configuration is served at `http://192.168.4.1` on the `GPS-Display-Setup`
-  Wi-Fi AP (password `GPSsetup26`) during the first 10 minutes after boot. The
-  AP is stopped automatically; power-cycle the unit to open another window.
+- Configuration is served at `http://192.168.4.1` during the first 10 minutes
+  after boot. The display footer shows the active SSID, password (or open
+  network status), and URL. Override `SETUP_WIFI_SSID` and
+  `SETUP_WIFI_PASSWORD` in `platformio.ini` build flags; use `nullptr` or an
+  empty string for an open network. If the AP has closed, power-cycle the unit
+  to open another setup window.
 - UTC offset is stored as signed minutes and auto-filled from the phone browser's
   current offset; it must be refreshed after a seasonal clock change.
 - Speed units and brightness are stored in ESP32 Preferences/NVS. Keep the

@@ -234,6 +234,29 @@ void formatDisplayClock(char *buffer, size_t bufferSize, uint8_t utcHour,
   snprintf(buffer, bufferSize, "%02d:%02d", minuteOfDay / 60, minuteOfDay % 60);
 }
 
+void drawWifiConnectionInfo() {
+  if (!setupPortal.isActive()) return;
+
+  display->fillRect(0, 138, kDisplayWidth, 32, RGB565_BLACK);
+  display->setTextSize(1);
+  display->setTextColor(RGB565_CYAN);
+  display->setCursor(8, 138);
+  display->printf("SSID: %.32s", kSetupWifiSsid);
+  display->setCursor(8, 146);
+  if (kSetupWifiPassword && kSetupWifiPassword[0] != '\0') {
+    const size_t passwordLength = strlen(kSetupWifiPassword);
+    display->printf("PW: %.43s", kSetupWifiPassword);
+    if (passwordLength > 43) {
+      display->setCursor(8, 154);
+      display->print(kSetupWifiPassword + 43);
+    }
+  } else {
+    display->print("Open Wi-Fi");
+  }
+  display->setCursor(8, 162);
+  display->print("http://192.168.4.1");
+}
+
 uint32_t satellitesUsed() {
   if (gps.satellites.isValid() && gps.satellites.age() < kFixFreshMs) {
     return gps.satellites.value();
@@ -282,18 +305,19 @@ void drawDrivingScreen() {
       char displayTime[6];
       formatDisplayClock(displayTime, sizeof(displayTime), gps.time.hour(),
                          gps.time.minute());
-      display->setCursor(72, 157);
+      display->setCursor(72, setupPortal.isActive() ? 129 : 157);
       display->printf("%s %s  %.5f%c %.5f%c",
                       appConfig.timezoneConfigured ? "LOC" : "UTC", displayTime,
                       fabs(lat), lat >= 0 ? 'N' : 'S',
                       fabs(lon), lon >= 0 ? 'E' : 'W');
     } else {
-      display->setCursor(96, 157);
+      display->setCursor(96, setupPortal.isActive() ? 129 : 157);
       display->printf("%.5f%c %.5f%c",
                       fabs(lat), lat >= 0 ? 'N' : 'S',
                       fabs(lon), lon >= 0 ? 'E' : 'W');
     }
   }
+  drawWifiConnectionInfo();
 }
 
 void drawSkyPlot() {
@@ -370,13 +394,16 @@ void drawAcquisitionScreen(uint32_t gpsBytesPerSecond) {
     formatDisplayClock(displayTime, sizeof(displayTime), gps.time.hour(),
                        gps.time.minute());
     display->setTextColor(RGB565_DARKGRAY);
-    display->setCursor(205, 148);
+    display->setCursor(205, setupPortal.isActive() ? 128 : 148);
     display->printf("%s %s", appConfig.timezoneConfigured ? "LOC" : "UTC",
                     displayTime);
   }
-  display->setTextColor(RGB565_DARKGRAY);
-  display->setCursor(205, 160);
-  display->printf("%lu B/s", static_cast<unsigned long>(gpsBytesPerSecond));
+  if (!setupPortal.isActive()) {
+    display->setTextColor(RGB565_DARKGRAY);
+    display->setCursor(205, 160);
+    display->printf("%lu B/s", static_cast<unsigned long>(gpsBytesPerSecond));
+  }
+  drawWifiConnectionInfo();
 }
 
 void drawScreen(uint32_t gpsBytesPerSecond) {
@@ -408,8 +435,13 @@ void setup() {
   display->fillScreen(RGB565_BLACK);
   if (setupPortal.begin(appConfig)) {
     setupWifiStartedMs = millis();
-    Serial.printf("Setup Wi-Fi: %s, password: %s, open http://192.168.4.1 within 10 minutes.\r\n",
-                  kSetupWifiSsid, kSetupWifiPassword);
+    Serial.printf("Setup Wi-Fi SSID: %s; ", kSetupWifiSsid);
+    if (kSetupWifiPassword && kSetupWifiPassword[0] != '\0') {
+      Serial.printf("password: %s; ", kSetupWifiPassword);
+    } else {
+      Serial.print("no password; ");
+    }
+    Serial.println("open http://192.168.4.1 within 10 minutes.");
   } else {
     Serial.println("Setup Wi-Fi failed to start; GPS display will continue.");
   }
@@ -436,7 +468,8 @@ void loop() {
 
   setupPortal.handleClient();
   if (setupPortal.takeConfigChanged()) applyBrightness();
-  if (setupPortal.isActive() && millis() - setupWifiStartedMs >= kSetupWifiWindowMs) {
+  if (setupPortal.isActive() && !setupPortal.hasClient() &&
+      millis() - setupWifiStartedMs >= kSetupWifiWindowMs) {
     setupPortal.end();
     Serial.println("Setup Wi-Fi closed after the 10-minute setup window.");
   }

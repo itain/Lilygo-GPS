@@ -27,5 +27,5 @@ else
   pio run -e lilygo-t-display-s3 --target upload
 fi
 
-echo "Upload complete. Setup Wi-Fi is available for 10 minutes after boot: GPS-Display-Setup / GPSsetup26 at http://192.168.4.1."
+echo "Upload complete. Setup Wi-Fi starts at boot; connection details are shown on the display footer at http://192.168.4.1."
 echo "The display switches between satellite acquisition and the driving view; USB serial remains at 115200 baud."

@@ -12,6 +12,7 @@ class SetupPortal {
   void end();
   void handleClient();
   bool isActive() const;
+  bool hasClient() const;
   bool takeConfigChanged();
 
  private:
@@ -23,5 +24,5 @@ class SetupPortal {
   WebServer server_;
 };
 
-extern const char kSetupWifiSsid[];
-extern const char kSetupWifiPassword[];
+extern const char *const kSetupWifiSsid;
+extern const char *const kSetupWifiPassword;
