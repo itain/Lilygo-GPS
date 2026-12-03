@@ -1,6 +1,8 @@
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 #include <TinyGPSPlus.h>
+#include "AppConfig.h"
+#include "SetupPortal.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +20,7 @@ constexpr int kDisplayPowerPin = 15;
 constexpr int kBacklightPin = 38;
 constexpr int kGpsRxPin = 44;
 constexpr int kGpsTxPin = 43;
+constexpr uint32_t kSetupWifiWindowMs = 10UL * 60UL * 1000UL;
 constexpr double kMovingSpeedKmph = 2.0;
 constexpr uint32_t kFixFreshMs = 5000;
 constexpr uint8_t kMaxSatellites = 32;
@@ -36,6 +39,8 @@ struct Satellite {
 };
 
 TinyGPSPlus gps;
+AppConfig appConfig;
+SetupPortal setupPortal;
 Satellite satellites[kMaxSatellites];
 uint8_t satelliteCount = 0;
 uint8_t satelliteIdsUsed[kMaxSatellites];
@@ -45,6 +50,7 @@ uint32_t lastGsvMs = 0;
 uint32_t lastGsaMs = 0;
 char nmeaLine[kNmeaLineSize];
 size_t nmeaLineLength = 0;
+uint32_t setupWifiStartedMs = 0;
 
 Arduino_DataBus *displayBus = new Arduino_ESP32PAR8(
     7 /* DC */, 6 /* CS */, 8 /* WR */, 9 /* RD */,
@@ -215,6 +221,19 @@ void drawSatelliteIcon(int x, int y, uint16_t color) {
   display->drawLine(x + 8, y - 7, x + 11, y - 4, color);
 }
 
+void applyBrightness() {
+  const int pwm = (static_cast<int>(appConfig.brightnessPercent) * 255 + 50) / 100;
+  analogWrite(kBacklightPin, pwm);
+}
+
+void formatDisplayClock(char *buffer, size_t bufferSize, uint8_t utcHour,
+                        uint8_t utcMinute) {
+  int minuteOfDay = static_cast<int>(utcHour) * 60 + utcMinute;
+  if (appConfig.timezoneConfigured) minuteOfDay += appConfig.utcOffsetMinutes;
+  minuteOfDay = (minuteOfDay % (24 * 60) + (24 * 60)) % (24 * 60);
+  snprintf(buffer, bufferSize, "%02d:%02d", minuteOfDay / 60, minuteOfDay % 60);
+}
+
 uint32_t satellitesUsed() {
   if (gps.satellites.isValid() && gps.satellites.age() < kFixFreshMs) {
     return gps.satellites.value();
@@ -241,9 +260,10 @@ void drawDrivingScreen() {
   display->setTextColor(RGB565_WHITE);
   display->setTextSize(6);
   char speedText[16];
-  const double speed = gps.speed.isValid() && gps.speed.age() < kFixFreshMs
-                           ? gps.speed.kmph()
-                           : 0.0;
+  const double speedKmph = gps.speed.isValid() && gps.speed.age() < kFixFreshMs
+                               ? gps.speed.kmph()
+                               : 0.0;
+  const double speed = appConfig.imperialUnits ? speedKmph * 0.621371 : speedKmph;
   snprintf(speedText, sizeof(speedText), "%.1f", speed);
   const int speedWidth = strlen(speedText) * 36;
   display->setCursor(kSpeedCenterX - speedWidth / 2, 68);
@@ -251,7 +271,7 @@ void drawDrivingScreen() {
   display->setTextSize(2);
   display->setTextColor(RGB565_CYAN);
   display->setCursor(253, 100);
-  display->print("km/h");
+  display->print(appConfig.imperialUnits ? "mph" : "km/h");
 
   if (hasRecentFix()) {
     const double lat = gps.location.lat();
@@ -259,10 +279,12 @@ void drawDrivingScreen() {
     display->setTextSize(1);
     display->setTextColor(RGB565_DARKGRAY);
     if (gps.time.isValid()) {
+      char displayTime[6];
+      formatDisplayClock(displayTime, sizeof(displayTime), gps.time.hour(),
+                         gps.time.minute());
       display->setCursor(72, 157);
-      display->printf("%02u:%02uZ  %.5f%c %.5f%c",
-                      static_cast<unsigned>(gps.time.hour()),
-                      static_cast<unsigned>(gps.time.minute()),
+      display->printf("%s %s  %.5f%c %.5f%c",
+                      appConfig.timezoneConfigured ? "LOC" : "UTC", displayTime,
                       fabs(lat), lat >= 0 ? 'N' : 'S',
                       fabs(lon), lon >= 0 ? 'E' : 'W');
     } else {
@@ -344,11 +366,13 @@ void drawAcquisitionScreen(uint32_t gpsBytesPerSecond) {
   display->print("SEEN");
 
   if (gps.time.isValid()) {
+    char displayTime[6];
+    formatDisplayClock(displayTime, sizeof(displayTime), gps.time.hour(),
+                       gps.time.minute());
     display->setTextColor(RGB565_DARKGRAY);
     display->setCursor(205, 148);
-    display->printf("UTC %02u:%02u",
-                    static_cast<unsigned>(gps.time.hour()),
-                    static_cast<unsigned>(gps.time.minute()));
+    display->printf("%s %s", appConfig.timezoneConfigured ? "LOC" : "UTC",
+                    displayTime);
   }
   display->setTextColor(RGB565_DARKGRAY);
   display->setCursor(205, 160);
@@ -369,10 +393,12 @@ void setup() {
   Serial1.begin(GPS_BAUD, SERIAL_8N1, kGpsRxPin, kGpsTxPin);
   delay(250);
 
+  loadAppConfig(appConfig);
+
   pinMode(kDisplayPowerPin, OUTPUT);
   digitalWrite(kDisplayPowerPin, HIGH);
   pinMode(kBacklightPin, OUTPUT);
-  digitalWrite(kBacklightPin, HIGH);
+  applyBrightness();
 
   if (!display->begin()) {
     Serial.println("LCD initialization failed");
@@ -380,6 +406,13 @@ void setup() {
   }
 
   display->fillScreen(RGB565_BLACK);
+  if (setupPortal.begin(appConfig)) {
+    setupWifiStartedMs = millis();
+    Serial.printf("Setup Wi-Fi: %s, password: %s, open http://192.168.4.1 within 10 minutes.\r\n",
+                  kSetupWifiSsid, kSetupWifiPassword);
+  } else {
+    Serial.println("Setup Wi-Fi failed to start; GPS display will continue.");
+  }
   Serial.println("GPS display ready; raw GPS data follows on USB serial at 115200 baud.");
   Serial.printf("GPS UART: RX GPIO%d, TX GPIO%d, %d baud\r\n",
                 kGpsRxPin, kGpsTxPin, GPS_BAUD);
@@ -399,6 +432,13 @@ void loop() {
 
   while (Serial.available() > 0) {
     Serial1.write(static_cast<uint8_t>(Serial.read()));
+  }
+
+  setupPortal.handleClient();
+  if (setupPortal.takeConfigChanged()) applyBrightness();
+  if (setupPortal.isActive() && millis() - setupWifiStartedMs >= kSetupWifiWindowMs) {
+    setupPortal.end();
+    Serial.println("Setup Wi-Fi closed after the 10-minute setup window.");
   }
 
   if (millis() - lastReport >= 1000) {

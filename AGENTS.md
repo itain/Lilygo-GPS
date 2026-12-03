@@ -17,12 +17,16 @@ moving. Future hardware may add a barometer and a magnetometer.
 - `TinyGPSPlus` is included as the initial NMEA parser dependency.
 - `Arduino_GFX` drives the built-in ST7789 display in landscape (320 × 170).
   The project must initialize display power (GPIO 15) and backlight (GPIO 38).
-- GPS UART monitoring uses GPIO44 (ESP32 RX) and GPIO43 (ESP32 TX), at 38400
-  baud by default. TinyGPSPlus parses NMEA; raw receiver bytes are also bridged
-  to USB serial at 115200 baud. While acquiring a fix, the display shows an
-  NMEA GSV sky plot with satellites in view and used. With a recent fix, it
-  shows a heading tape, large km/h speed, satellite count, UTC, and small
-  coordinates. Heading uses course over ground and appears only while moving.
+- No button is required for configuration: a password-protected Wi-Fi setup AP
+  starts at boot and closes after 10 minutes.
+- GPS UART monitoring uses GPIO44 (ESP32 RX) and GPIO43 (ESP32 TX), at 9600
+  baud in the current PlatformIO configuration. TinyGPSPlus parses NMEA; raw
+  receiver bytes are also bridged to USB serial at 115200 baud. While acquiring
+  a fix, the display shows an NMEA GSV sky plot with satellites in view and
+  used. With a recent fix, it shows a heading tape, large configurable km/h or
+  mph speed, satellite count, local time when configured (otherwise UTC), and
+  small coordinates. Heading uses course over ground and appears only while
+  moving.
 
 ## Implementation guidance
 
@@ -38,5 +42,12 @@ moving. Future hardware may add a barometer and a magnetometer.
 
 ## Configuration
 
+- Configuration is served at `http://192.168.4.1` on the `GPS-Display-Setup`
+  Wi-Fi AP (password `GPSsetup26`) during the first 10 minutes after boot. The
+  AP is stopped automatically; power-cycle the unit to open another window.
+- UTC offset is stored as signed minutes and auto-filled from the phone browser's
+  current offset; it must be refreshed after a seasonal clock change.
+- Speed units and brightness are stored in ESP32 Preferences/NVS. Keep the
+  configuration schema version stable for compatible firmware updates.
 - Keep generated PlatformIO output under `.pio/` out of version control.
 - Do not commit machine-specific upload ports or local PlatformIO package paths.
