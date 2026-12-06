@@ -8,6 +8,8 @@
 namespace {
 constexpr uint8_t kHmcAddress = 0x1E;
 constexpr uint8_t kQmcAddress = 0x0D;
+constexpr uint8_t kDetectionAttempts = 40;
+constexpr uint32_t kDetectionRetryDelayMs = 50;
 constexpr uint32_t kCompassSampleIntervalMs = 100;
 constexpr uint32_t kCompassDebugIntervalMs = 1000;
 constexpr uint32_t kMinimumCalibrationSamples = 100;
@@ -21,10 +23,24 @@ bool CompassDebug::begin(TwoWire &wire, int sdaPin, int sclPin) {
   wire_->begin(sdaPin, sclPin, 100000);
   loadCalibration();
 
-  uint8_t hmcId[3] = {};
-  if (readRegisters(kHmcAddress, 0x0A, hmcId, sizeof(hmcId)) &&
-      hmcId[0] == 'H' && hmcId[1] == '4' && hmcId[2] == '3') {
-    chip_ = Chip::Hmc5883l;
+  for (uint8_t attempt = 0; attempt < kDetectionAttempts; ++attempt) {
+    uint8_t hmcId[3] = {};
+    if (readRegisters(kHmcAddress, 0x0A, hmcId, sizeof(hmcId)) &&
+        hmcId[0] == 'H' && hmcId[1] == '4' && hmcId[2] == '3') {
+      chip_ = Chip::Hmc5883l;
+      break;
+    }
+
+    uint8_t qmcId = 0;
+    if (readRegister(kQmcAddress, 0x0D, qmcId) && qmcId == 0xFF) {
+      chip_ = Chip::Qmc5883l;
+      break;
+    }
+
+    if (attempt + 1 < kDetectionAttempts) delay(kDetectionRetryDelayMs);
+  }
+
+  if (chip_ == Chip::Hmc5883l) {
     // Eight-sample averaging, 15 Hz output, normal measurement, gain 1.3 G,
     // continuous-conversion mode.
     if (!writeRegister(kHmcAddress, 0x00, 0x70) ||
@@ -42,9 +58,7 @@ bool CompassDebug::begin(TwoWire &wire, int sdaPin, int sclPin) {
     return true;
   }
 
-  uint8_t qmcId = 0;
-  if (readRegister(kQmcAddress, 0x0D, qmcId) && qmcId == 0xFF) {
-    chip_ = Chip::Qmc5883l;
+  if (chip_ == Chip::Qmc5883l) {
     if (!writeRegister(kQmcAddress, 0x0B, 0x01) ||
         // Continuous mode, 10 Hz, +/-2 G, 512x oversampling.
         !writeRegister(kQmcAddress, 0x09, 0x01)) {
