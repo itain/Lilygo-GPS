@@ -7,6 +7,7 @@ constexpr char kConfigNamespace[] = "gpsdisp";
 constexpr uint8_t kConfigVersion = 1;
 constexpr int16_t kMinUtcOffsetMinutes = -12 * 60;
 constexpr int16_t kMaxUtcOffsetMinutes = 14 * 60;
+constexpr int16_t kMaxDeclinationTenths = 1800;
 constexpr uint8_t kMinBrightnessPercent = 5;
 }
 
@@ -16,6 +17,7 @@ bool loadAppConfig(AppConfig &config) {
 
   if (preferences.getUChar("version", 0) == kConfigVersion) {
     config.utcOffsetMinutes = preferences.getShort("utcmin", 0);
+    config.magneticDeclinationTenths = preferences.getShort("decl10", 0);
     config.timezoneConfigured = preferences.getBool("tzset", false);
     config.imperialUnits = preferences.getBool("imperial", false);
     config.brightnessPercent = preferences.getUChar("bright", 100);
@@ -29,6 +31,10 @@ bool loadAppConfig(AppConfig &config) {
         config.brightnessPercent > 100) {
       config.brightnessPercent = 100;
     }
+    if (config.magneticDeclinationTenths < -kMaxDeclinationTenths ||
+        config.magneticDeclinationTenths > kMaxDeclinationTenths) {
+      config.magneticDeclinationTenths = 0;
+    }
   }
 
   preferences.end();
@@ -38,6 +44,8 @@ bool loadAppConfig(AppConfig &config) {
 bool saveAppConfig(const AppConfig &config) {
   if (config.utcOffsetMinutes < kMinUtcOffsetMinutes ||
       config.utcOffsetMinutes > kMaxUtcOffsetMinutes ||
+      config.magneticDeclinationTenths < -kMaxDeclinationTenths ||
+      config.magneticDeclinationTenths > kMaxDeclinationTenths ||
       config.brightnessPercent < kMinBrightnessPercent ||
       config.brightnessPercent > 100) {
     return false;
@@ -48,6 +56,7 @@ bool saveAppConfig(const AppConfig &config) {
 
   const bool saved =
       preferences.putShort("utcmin", config.utcOffsetMinutes) == sizeof(int16_t) &&
+      preferences.putShort("decl10", config.magneticDeclinationTenths) == sizeof(int16_t) &&
       preferences.putBool("tzset", config.timezoneConfigured) == sizeof(bool) &&
       preferences.putBool("imperial", config.imperialUnits) == sizeof(bool) &&
       preferences.putUChar("bright", config.brightnessPercent) == sizeof(uint8_t) &&

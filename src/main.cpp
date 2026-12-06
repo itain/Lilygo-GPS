@@ -2,6 +2,8 @@
 #include <Arduino_GFX_Library.h>
 #include <TinyGPSPlus.h>
 #include "AppConfig.h"
+#include "CompassDebug.h"
+#include "DebugConfig.h"
 #include "SetupPortal.h"
 #include <math.h>
 #include <stdio.h>
@@ -20,6 +22,8 @@ constexpr int kDisplayPowerPin = 15;
 constexpr int kBacklightPin = 38;
 constexpr int kGpsRxPin = 44;
 constexpr int kGpsTxPin = 43;
+constexpr int kI2cSdaPin = 18;
+constexpr int kI2cSclPin = 17;
 constexpr uint32_t kSetupWifiWindowMs = 10UL * 60UL * 1000UL;
 constexpr double kMovingSpeedKmph = 2.0;
 constexpr uint32_t kFixFreshMs = 5000;
@@ -41,6 +45,7 @@ struct Satellite {
 TinyGPSPlus gps;
 AppConfig appConfig;
 SetupPortal setupPortal;
+CompassDebug compassDebug;
 Satellite satellites[kMaxSatellites];
 uint8_t satelliteCount = 0;
 uint8_t satelliteIdsUsed[kMaxSatellites];
@@ -168,6 +173,14 @@ bool isMoving() {
          gps.course.age() < kFixFreshMs;
 }
 
+double compassHeadingWithDeclination() {
+  double heading = compassDebug.headingDegrees() +
+                   appConfig.magneticDeclinationTenths / 10.0;
+  while (heading < 0.0) heading += 360.0;
+  while (heading >= 360.0) heading -= 360.0;
+  return heading;
+}
+
 const char *cardinalForBearing(int bearing) {
   static const char *const directions[] = {
       "N", "NE", "E", "SE", "S", "SW", "W", "NW"};
@@ -177,7 +190,12 @@ const char *cardinalForBearing(int bearing) {
 void drawHeadingScale() {
   display->fillRect(0, 0, kDisplayWidth, 42, RGB565_BLACK);
   const bool moving = isMoving();
-  const double course = moving ? gps.course.deg() : 0.0;
+  const bool magneticHeading = !moving && compassDebug.headingValid();
+  const bool headingAvailable = moving || magneticHeading;
+  const double course = moving ? gps.course.deg()
+                               : (magneticHeading ? compassHeadingWithDeclination() : 0.0);
+  const uint16_t headingColor = moving ? RGB565_WHITE
+                                      : (magneticHeading ? RGB565_CYAN : RGB565_DARKGRAY);
   display->drawFastHLine(8, 35, 304, RGB565_DARKSLATEGRAY);
   for (int bearing = 0; bearing < 360; bearing += 15) {
     double delta = bearing - course;
@@ -188,7 +206,6 @@ void drawHeadingScale() {
 
     const bool major = (bearing % 45) == 0;
     const int tickHeight = major ? 11 : ((bearing % 30) == 0 ? 7 : 4);
-    const uint16_t headingColor = moving ? RGB565_WHITE : RGB565_DARKGRAY;
     display->drawFastVLine(x, 35 - tickHeight, tickHeight,
                            major ? headingColor : RGB565_DARKGRAY);
     if (major) {
@@ -208,8 +225,8 @@ void drawHeadingScale() {
     }
   }
 
-  if (moving) {
-    display->fillTriangle(160, 38, 155, 29, 165, 29, RGB565_CYAN);
+  if (headingAvailable) {
+    display->fillTriangle(160, 38, 155, 29, 165, 29, headingColor);
   }
 }
 
@@ -240,21 +257,25 @@ void drawWifiConnectionInfo() {
   display->fillRect(0, 138, kDisplayWidth, 32, RGB565_BLACK);
   display->setTextSize(1);
   display->setTextColor(RGB565_CYAN);
-  display->setCursor(8, 138);
-  display->printf("SSID: %.32s", kSetupWifiSsid);
+  if (setupPortal.hasClient()) {
+    display->setCursor(8, 152);
+    display->print("Phone connected - http://192.168.4.1");
+    return;
+  }
+
   display->setCursor(8, 146);
+  display->printf("SSID: %.32s", kSetupWifiSsid);
+  display->setCursor(8, 154);
   if (kSetupWifiPassword && kSetupWifiPassword[0] != '\0') {
     const size_t passwordLength = strlen(kSetupWifiPassword);
     display->printf("PW: %.43s", kSetupWifiPassword);
     if (passwordLength > 43) {
-      display->setCursor(8, 154);
+      display->setCursor(8, 162);
       display->print(kSetupWifiPassword + 43);
     }
   } else {
     display->print("Open Wi-Fi");
   }
-  display->setCursor(8, 162);
-  display->print("http://192.168.4.1");
 }
 
 uint32_t satellitesUsed() {
@@ -380,6 +401,18 @@ void drawAcquisitionScreen(uint32_t gpsBytesPerSecond) {
 
   drawSkyPlot();
 
+  display->setTextColor(compassDebug.headingValid() ? RGB565_CYAN : RGB565_DARKGRAY);
+  display->setTextSize(2);
+  display->setCursor(202, 66);
+  if (compassDebug.headingValid()) {
+    display->printf("HDG %03d", static_cast<int>(lround(compassHeadingWithDeclination())) % 360);
+  } else {
+    display->print("HDG ---");
+  }
+  display->setTextSize(1);
+  display->setCursor(202, 84);
+  display->print(compassDebug.calibrationValid() ? "calibrated" : "send c to calibrate");
+
   display->setTextColor(RGB565_GREENYELLOW);
   display->fillCircle(190, 43, 4, RGB565_GREENYELLOW);
   display->setCursor(199, 39);
@@ -424,30 +457,44 @@ void setup() {
 
   pinMode(kDisplayPowerPin, OUTPUT);
   digitalWrite(kDisplayPowerPin, HIGH);
+  compassDebug.begin(Wire, kI2cSdaPin, kI2cSclPin);
+  setupPortal.setCompassStatus(
+      compassDebug.isDetected(), compassDebug.isCalibrating(),
+      compassDebug.calibrationValid(), compassDebug.calibrationSamples(),
+      compassDebug.isDetected()
+          ? (compassDebug.calibrationValid() ? "Compass ready." : "Compass detected; calibration needed.")
+          : "Compass not detected.");
   pinMode(kBacklightPin, OUTPUT);
   applyBrightness();
 
   if (!display->begin()) {
+#if DEBUG_NMEA || DEBUG_COMPASS
     Serial.println("LCD initialization failed");
+#endif
     return;
   }
 
   display->fillScreen(RGB565_BLACK);
   if (setupPortal.begin(appConfig)) {
     setupWifiStartedMs = millis();
-    Serial.printf("Setup Wi-Fi SSID: %s; ", kSetupWifiSsid);
-    if (kSetupWifiPassword && kSetupWifiPassword[0] != '\0') {
-      Serial.printf("password: %s; ", kSetupWifiPassword);
-    } else {
-      Serial.print("no password; ");
-    }
-    Serial.println("open http://192.168.4.1 within 10 minutes.");
+#if DEBUG_NMEA || DEBUG_COMPASS
+    Serial.println("Setup Wi-Fi ready at http://192.168.4.1.");
+#endif
   } else {
+#if DEBUG_NMEA || DEBUG_COMPASS
     Serial.println("Setup Wi-Fi failed to start; GPS display will continue.");
+#endif
   }
+#if DEBUG_NMEA
   Serial.println("GPS display ready; raw GPS data follows on USB serial at 115200 baud.");
   Serial.printf("GPS UART: RX GPIO%d, TX GPIO%d, %d baud\r\n",
                 kGpsRxPin, kGpsTxPin, GPS_BAUD);
+#endif
+#if DEBUG_COMPASS
+  Serial.printf("I2C compass: SDA GPIO%d, SCL GPIO%d\r\n",
+                kI2cSdaPin, kI2cSclPin);
+  Serial.println("Compass calibration: send 'c', rotate level through 360 degrees, then send 's'.");
+#endif
 }
 
 void loop() {
@@ -458,20 +505,74 @@ void loop() {
     const char incoming = static_cast<char>(Serial1.read());
     gps.encode(incoming);
     collectNmeaCharacter(incoming);
-    Serial.write(static_cast<uint8_t>(incoming));
+#if DEBUG_NMEA
+    // Keep USB serial monitoring best-effort so an unread USB output queue
+    // cannot block the main loop and starve the setup web server.
+    if (Serial.availableForWrite() > 0) {
+      Serial.write(static_cast<uint8_t>(incoming));
+    }
+#endif
     ++gpsBytes;
   }
 
   while (Serial.available() > 0) {
-    Serial1.write(static_cast<uint8_t>(Serial.read()));
+    const char input = static_cast<char>(Serial.read());
+#if DEBUG_COMPASS
+    compassDebug.handleSerialCommand(input);
+#else
+    (void)input;
+#endif
   }
 
   setupPortal.handleClient();
+  const SetupPortal::CompassAction compassAction = setupPortal.takeCompassAction();
+  switch (compassAction) {
+    case SetupPortal::CompassAction::Start:
+      if (compassDebug.startCalibration()) {
+        setupPortal.setCompassStatus(true, true, compassDebug.calibrationValid(), 0,
+                                     "Rotate slowly through one full turn while level.");
+      } else {
+        setupPortal.setCompassStatus(false, false, compassDebug.calibrationValid(), 0,
+                                     "Compass not detected.");
+      }
+      break;
+    case SetupPortal::CompassAction::Save: {
+      const CompassDebug::CalibrationResult result = compassDebug.finishCalibration();
+      const char *message = "Calibration saved.";
+      if (result == CompassDebug::CalibrationResult::NotRunning) {
+        message = "No calibration is running.";
+      } else if (result == CompassDebug::CalibrationResult::InsufficientRotation) {
+        message = "Not enough rotation or samples. Start again and rotate a full turn slowly.";
+      } else if (result == CompassDebug::CalibrationResult::StorageError) {
+        message = "Could not save calibration to device storage.";
+      }
+      setupPortal.setCompassStatus(compassDebug.isDetected(), false,
+                                   compassDebug.calibrationValid(),
+                                   compassDebug.calibrationSamples(), message);
+      break;
+    }
+    case SetupPortal::CompassAction::Cancel:
+      compassDebug.cancelCalibration();
+      setupPortal.setCompassStatus(compassDebug.isDetected(), false,
+                                   compassDebug.calibrationValid(),
+                                   compassDebug.calibrationSamples(),
+                                   "Calibration cancelled.");
+      break;
+    case SetupPortal::CompassAction::None:
+      break;
+  }
+  compassDebug.update(millis());
+  setupPortal.setCompassStatus(compassDebug.isDetected(),
+                               compassDebug.isCalibrating(),
+                               compassDebug.calibrationValid(),
+                               compassDebug.calibrationSamples());
   if (setupPortal.takeConfigChanged()) applyBrightness();
   if (setupPortal.isActive() && !setupPortal.hasClient() &&
       millis() - setupWifiStartedMs >= kSetupWifiWindowMs) {
     setupPortal.end();
+#if DEBUG_NMEA || DEBUG_COMPASS
     Serial.println("Setup Wi-Fi closed after the 10-minute setup window.");
+#endif
   }
 
   if (millis() - lastReport >= 1000) {

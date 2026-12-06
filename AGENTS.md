@@ -4,7 +4,8 @@
 
 Firmware for a LilyGO T-Display-S3 GPS display. The initial target is to show
 position and GPS time from an NMEA receiver, with direction of travel while
-moving. Future hardware may add a barometer and a magnetometer.
+moving. A Beitian BN-880 GNSS module has been selected; its compass chipset is
+not yet confirmed. A GY-86 may later provide barometer data.
 
 ## Development environment
 
@@ -22,12 +23,25 @@ moving. Future hardware may add a barometer and a magnetometer.
   connected; an active client keeps it open until disconnecting.
 - GPS UART monitoring uses GPIO44 (ESP32 RX) and GPIO43 (ESP32 TX), at 9600
   baud in the current PlatformIO configuration. TinyGPSPlus parses NMEA; raw
-  receiver bytes are also bridged to USB serial at 115200 baud. While acquiring
+  receiver bytes can be sent to USB serial at 115200 baud when `DEBUG_NMEA=1`.
+  `DEBUG_NMEA` and `DEBUG_COMPASS` are compile-time PlatformIO build flags;
+  the current development defaults suppress NMEA output and enable compass
+  diagnostics. Set either to `0` to suppress its diagnostic output while
+  keeping sensor parsing and heading behavior enabled. While acquiring
   a fix, the display shows an NMEA GSV sky plot with satellites in view and
   used. With a recent fix, it shows a heading tape, large configurable km/h or
   mph speed, satellite count, local time when configured (otherwise UTC), and
-  small coordinates. Heading uses course over ground and appears only while
-  moving.
+  small coordinates. Heading uses course over ground while moving and a
+  calibrated magnetometer while stationary. The configured magnetic
+  declination converts the compass heading to true north.
+- The BN-880 compass uses I2C SDA GPIO18 and SCL GPIO17. The diagnostic driver
+  detects common HMC5883L and QMC5883L devices, prints raw axes over USB serial,
+  and supports level 2-axis calibration from the setup page (and USB serial
+  commands when compass debugging is enabled). It stores calibration in a
+  separate ESP32 Preferences/NVS namespace. Magnetic heading is only
+  level-compensated; do not claim tilt compensation without an IMU.
+  `COMPASS_HEADING_OFFSET_DEG` in PlatformIO build flags corrects the sensor's
+  fixed mounting angle and is separate from magnetic declination.
 
 ## Implementation guidance
 
@@ -35,22 +49,28 @@ moving. Future hardware may add a barometer and a magnetometer.
   place. Confirm the actual module and wiring before assigning pins.
 - Treat course over ground as direction of travel only when the receiver reports
   valid movement/speed; it is not a magnetic heading while stationary.
-- Keep GPS, display, and future sensor logic separated so barometer and
-  magnetometer support can be added without coupling it to NMEA parsing.
-- Do not assume a particular barometer or magnetometer chipset until selected.
+- Keep GPS, display, and sensor logic separated so barometer and magnetometer
+  support does not couple to NMEA parsing.
+- Do not assume the BN-880 compass chipset; retain support for both likely
+  HMC5883L and QMC5883L variants until the installed chip is identified.
 - Prefer small, readable C++ modules and avoid blocking delays in the main
   application loop once data acquisition and UI updates are implemented.
 
 ## Configuration
 
 - Configuration is served at `http://192.168.4.1` during the first 10 minutes
-  after boot. The display footer shows the active SSID, password (or open
-  network status), and URL. Override `SETUP_WIFI_SSID` and
+  after boot. Before a client connects, the display footer shows the SSID and
+  password (or open-network status); after connection, it shows the setup URL.
+  Override `SETUP_WIFI_SSID` and
   `SETUP_WIFI_PASSWORD` in `platformio.ini` build flags; use `nullptr` or an
   empty string for an open network. If the AP has closed, power-cycle the unit
   to open another setup window.
 - UTC offset is stored as signed minutes and auto-filled from the phone browser's
   current offset; it must be refreshed after a seasonal clock change.
+- Magnetic declination is manually configured in degrees (east positive), stored
+  in tenths of a degree in ESP32 Preferences/NVS, and applied to compass heading
+  only. The configuration endpoint and NVS schema must keep the default of zero
+  for firmware upgrades where this key is absent.
 - Speed units and brightness are stored in ESP32 Preferences/NVS. Keep the
   configuration schema version stable for compatible firmware updates.
 - Keep generated PlatformIO output under `.pio/` out of version control.
