@@ -29,11 +29,13 @@ constexpr double kMovingSpeedKmph = 2.0;
 constexpr uint32_t kFixFreshMs = 5000;
 constexpr uint8_t kMaxSatellites = 32;
 constexpr size_t kNmeaLineSize = 180;
-constexpr uint8_t kCardinalTextSize = 3;
-constexpr uint8_t kDiagonalTextSize = 2;
+constexpr uint8_t kCardinalTextSize = 6;
+constexpr uint8_t kDiagonalTextSize = 4;
 constexpr int kFontCellWidth = 6;
 constexpr int kFontCellHeight = 8;
 constexpr int kHeadingLabelTop = 1;
+constexpr int kHeadingBarHeight = 72;
+constexpr int kHeadingBaselineY = 64;
 
 struct Satellite {
   uint8_t id = 0;
@@ -188,7 +190,7 @@ const char *cardinalForBearing(int bearing) {
 }
 
 void drawHeadingScale() {
-  display->fillRect(0, 0, kDisplayWidth, 42, RGB565_BLACK);
+  display->fillRect(0, 0, kDisplayWidth, kHeadingBarHeight, RGB565_BLACK);
   const bool moving = isMoving();
   const bool magneticHeading = !moving && compassDebug.headingValid();
   const bool headingAvailable = moving || magneticHeading;
@@ -196,7 +198,7 @@ void drawHeadingScale() {
                                : (magneticHeading ? compassHeadingWithDeclination() : 0.0);
   const uint16_t headingColor = moving ? RGB565_WHITE
                                       : (magneticHeading ? RGB565_CYAN : RGB565_DARKGRAY);
-  display->drawFastHLine(8, 35, 304, RGB565_DARKSLATEGRAY);
+  display->drawFastHLine(8, kHeadingBaselineY, 304, RGB565_DARKSLATEGRAY);
   for (int bearing = 0; bearing < 360; bearing += 15) {
     double delta = bearing - course;
     while (delta < -180.0) delta += 360.0;
@@ -206,7 +208,7 @@ void drawHeadingScale() {
 
     const bool major = (bearing % 45) == 0;
     const int tickHeight = major ? 11 : ((bearing % 30) == 0 ? 7 : 4);
-    display->drawFastVLine(x, 35 - tickHeight, tickHeight,
+    display->drawFastVLine(x, kHeadingBaselineY - tickHeight, tickHeight,
                            major ? headingColor : RGB565_DARKGRAY);
     if (major) {
       const char *label = cardinalForBearing(bearing);
@@ -226,7 +228,7 @@ void drawHeadingScale() {
   }
 
   if (headingAvailable) {
-    display->fillTriangle(160, 38, 155, 29, 165, 29, headingColor);
+    display->fillTriangle(160, 68, 155, 59, 165, 59, headingColor);
   }
 }
 
