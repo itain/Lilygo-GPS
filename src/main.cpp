@@ -17,7 +17,7 @@
 namespace {
 constexpr int kDisplayWidth = 320;
 constexpr int kDisplayHeight = 170;
-constexpr int kSpeedCenterX = 170;
+constexpr int kSpeedRightX = 242;
 constexpr int kDisplayPowerPin = 15;
 constexpr int kBacklightPin = 38;
 constexpr int kGpsRxPin = 44;
@@ -310,9 +310,10 @@ void drawDrivingScreen() {
                                ? gps.speed.kmph()
                                : 0.0;
   const double speed = appConfig.imperialUnits ? speedKmph * 0.621371 : speedKmph;
-  snprintf(speedText, sizeof(speedText), "%.1f", speed);
+  snprintf(speedText, sizeof(speedText), "%.*f",
+           static_cast<int>(appConfig.speedDecimals), speed);
   const int speedWidth = strlen(speedText) * 36;
-  display->setCursor(kSpeedCenterX - speedWidth / 2, 68);
+  display->setCursor(kSpeedRightX - speedWidth, 68);
   display->print(speedText);
   display->setTextSize(2);
   display->setTextColor(RGB565_CYAN);

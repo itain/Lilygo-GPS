@@ -75,6 +75,13 @@ const char kSetupPage[] PROGMEM = R"HTML(
       <option value="imperial">Imperial (mph)</option>
     </select>
 
+    <label for="speedDecimals">Speed decimal places</label>
+    <select id="speedDecimals" name="speedDecimals">
+      <option value="0">0</option>
+      <option value="1">1</option>
+      <option value="2">2</option>
+    </select>
+
     <label for="brightness">Screen brightness: <span id="brightnessValue"></span>%</label>
     <input id="brightness" name="brightness" type="range" min="5" max="100" step="1">
 
@@ -176,6 +183,7 @@ const char kSetupPage[] PROGMEM = R"HTML(
       declinationSign.value = c.magneticDeclinationDegrees < 0 ? '-1' : '1';
       declination.value = Math.abs(c.magneticDeclinationDegrees);
       document.getElementById('units').value = c.imperialUnits ? 'imperial' : 'metric';
+      document.getElementById('speedDecimals').value = c.speedDecimals;
       brightness.value = c.brightnessPercent;
       if (!c.timezoneConfigured) setOffset(phoneOffsetMinutes());
       updateBrightnessLabel();
@@ -316,6 +324,8 @@ void SetupPortal::sendConfig() {
   json += config_->timezoneConfigured ? "true" : "false";
   json += ",\"imperialUnits\":";
   json += config_->imperialUnits ? "true" : "false";
+  json += ",\"speedDecimals\":";
+  json += String(config_->speedDecimals);
   json += ",\"brightnessPercent\":";
   json += String(config_->brightnessPercent);
   json += "}";
@@ -374,15 +384,19 @@ void SetupPortal::saveConfig() {
 
   long offsetMagnitude = 0;
   long brightnessPercent = 0;
+  long speedDecimals = 0;
   double declinationDegrees = 0.0;
   if (!server_.hasArg("offset") || !server_.hasArg("offsetSign") ||
       !server_.hasArg("declinationSign") || !server_.hasArg("units") ||
       !server_.hasArg("brightness") || !server_.hasArg("declination") ||
+      !server_.hasArg("speedDecimals") ||
       !parseInteger(server_.arg("offset"), offsetMagnitude) ||
       !parseInteger(server_.arg("brightness"), brightnessPercent) ||
+      !parseInteger(server_.arg("speedDecimals"), speedDecimals) ||
       !parseDecimal(server_.arg("declination"), declinationDegrees) ||
       offsetMagnitude < 0 || offsetMagnitude > 840 ||
       declinationDegrees < 0.0 || declinationDegrees > 180.0 ||
+      speedDecimals < 0 || speedDecimals > 2 ||
       brightnessPercent < 5 || brightnessPercent > 100) {
     server_.send(400, "text/plain", "Invalid offset, declination, or brightness value");
     return;
@@ -413,6 +427,7 @@ void SetupPortal::saveConfig() {
   updated.magneticDeclinationTenths = static_cast<int16_t>(lround(declinationDegrees * 10.0));
   updated.timezoneConfigured = true;
   updated.imperialUnits = units == "imperial";
+  updated.speedDecimals = static_cast<uint8_t>(speedDecimals);
   updated.brightnessPercent = static_cast<uint8_t>(brightnessPercent);
 
   if (!saveAppConfig(updated)) {

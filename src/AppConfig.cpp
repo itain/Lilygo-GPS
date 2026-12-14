@@ -20,6 +20,7 @@ bool loadAppConfig(AppConfig &config) {
     config.magneticDeclinationTenths = preferences.getShort("decl10", 0);
     config.timezoneConfigured = preferences.getBool("tzset", false);
     config.imperialUnits = preferences.getBool("imperial", false);
+    config.speedDecimals = preferences.getUChar("spddec", 1);
     config.brightnessPercent = preferences.getUChar("bright", 100);
 
     if (config.utcOffsetMinutes < kMinUtcOffsetMinutes ||
@@ -31,6 +32,7 @@ bool loadAppConfig(AppConfig &config) {
         config.brightnessPercent > 100) {
       config.brightnessPercent = 100;
     }
+    if (config.speedDecimals > 2) config.speedDecimals = 1;
     if (config.magneticDeclinationTenths < -kMaxDeclinationTenths ||
         config.magneticDeclinationTenths > kMaxDeclinationTenths) {
       config.magneticDeclinationTenths = 0;
@@ -46,6 +48,7 @@ bool saveAppConfig(const AppConfig &config) {
       config.utcOffsetMinutes > kMaxUtcOffsetMinutes ||
       config.magneticDeclinationTenths < -kMaxDeclinationTenths ||
       config.magneticDeclinationTenths > kMaxDeclinationTenths ||
+      config.speedDecimals > 2 ||
       config.brightnessPercent < kMinBrightnessPercent ||
       config.brightnessPercent > 100) {
     return false;
@@ -59,6 +62,7 @@ bool saveAppConfig(const AppConfig &config) {
       preferences.putShort("decl10", config.magneticDeclinationTenths) == sizeof(int16_t) &&
       preferences.putBool("tzset", config.timezoneConfigured) == sizeof(bool) &&
       preferences.putBool("imperial", config.imperialUnits) == sizeof(bool) &&
+      preferences.putUChar("spddec", config.speedDecimals) == sizeof(uint8_t) &&
       preferences.putUChar("bright", config.brightnessPercent) == sizeof(uint8_t) &&
       preferences.putUChar("version", kConfigVersion) == sizeof(uint8_t);
 
