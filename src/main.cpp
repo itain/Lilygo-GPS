@@ -14,6 +14,10 @@
 #define GPS_BAUD 38400
 #endif
 
+#ifndef SETUP_WIFI_WINDOW_SECONDS
+#define SETUP_WIFI_WINDOW_SECONDS 300
+#endif
+
 namespace {
 constexpr int kDisplayWidth = 320;
 constexpr int kDisplayHeight = 170;
@@ -24,7 +28,8 @@ constexpr int kGpsRxPin = 44;
 constexpr int kGpsTxPin = 43;
 constexpr int kI2cSdaPin = 18;
 constexpr int kI2cSclPin = 17;
-constexpr uint32_t kSetupWifiWindowMs = 10UL * 60UL * 1000UL;
+constexpr uint32_t kSetupWifiWindowMs =
+    static_cast<uint32_t>(SETUP_WIFI_WINDOW_SECONDS) * 1000UL;
 constexpr double kMovingSpeedKmph = 2.0;
 constexpr uint32_t kFixFreshMs = 5000;
 constexpr uint8_t kMaxSatellites = 32;
@@ -592,7 +597,7 @@ void loop() {
       millis() - setupWifiStartedMs >= kSetupWifiWindowMs) {
     setupPortal.end();
 #if DEBUG_NMEA || DEBUG_COMPASS
-    Serial.println("Setup Wi-Fi closed after the 10-minute setup window.");
+    Serial.println("Setup Wi-Fi closed after the 5-minute setup window.");
 #endif
   }
 

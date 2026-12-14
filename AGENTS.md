@@ -19,7 +19,7 @@ not yet confirmed. A GY-86 may later provide barometer data.
 - `Arduino_GFX` drives the built-in ST7789 display in landscape (320 × 170).
   The project must initialize display power (GPIO 15) and backlight (GPIO 38).
 - No button is required for configuration: the Wi-Fi setup AP starts at boot
-  and accepts one connected client. It closes after 10 minutes if no client is
+  and accepts one connected client. It closes after 5 minutes if no client is
   connected; an active client keeps it open until disconnecting.
 - GPS UART monitoring uses GPIO44 (ESP32 RX) and GPIO43 (ESP32 TX), at 9600
   baud in the current PlatformIO configuration. TinyGPSPlus parses NMEA; raw
@@ -58,13 +58,14 @@ not yet confirmed. A GY-86 may later provide barometer data.
 
 ## Configuration
 
-- Configuration is served at `http://192.168.4.1` during the first 10 minutes
+- Configuration is served at `http://192.168.4.1` during the first 5 minutes
   after boot. Before a client connects, the display footer shows the SSID and
   password (or open-network status); after connection, it shows the setup URL.
   Override `SETUP_WIFI_SSID` and
   `SETUP_WIFI_PASSWORD` in `platformio.ini` build flags; use `nullptr` or an
-  empty string for an open network. If the AP has closed, power-cycle the unit
-  to open another setup window.
+  empty string for an open network. Override `SETUP_WIFI_WINDOW_SECONDS` in
+  `platformio.ini` to change the setup window. If the AP has closed, power-cycle
+  the unit to open another setup window.
 - UTC offset is stored as signed minutes and auto-filled from the phone browser's
   current offset; it must be refreshed after a seasonal clock change.
 - Magnetic declination is manually configured in degrees (east positive), stored
