@@ -265,18 +265,36 @@ void drawWifiConnectionInfo() {
     return;
   }
 
-  display->setCursor(8, 146);
+  constexpr size_t kMaxLineChars = (kDisplayWidth - 8) / kFontCellWidth;
+  constexpr size_t kPasswordPrefixLength = sizeof("PW: ") - 1;
+  constexpr size_t kPasswordLineChars = kMaxLineChars - kPasswordPrefixLength;
+  const size_t ssidLength = strlen(kSetupWifiSsid);
+  const bool hasPassword = kSetupWifiPassword && kSetupWifiPassword[0] != '\0';
+  if (!hasPassword) {
+    display->setCursor(8, 162);
+    display->printf("SSID: %s", kSetupWifiSsid);
+    return;
+  }
+
+  const size_t passwordLength = strlen(kSetupWifiPassword);
+  const size_t combinedLength = strlen("SSID: ") + ssidLength +
+                                strlen("  PW: ") + passwordLength;
+  if (combinedLength <= kMaxLineChars) {
+    display->setCursor(8, 162);
+    display->printf("SSID: %s  PW: %s", kSetupWifiSsid, kSetupWifiPassword);
+    return;
+  }
+
+  const bool passwordNeedsTwoLines = passwordLength > kPasswordLineChars;
+  const int ssidY = passwordNeedsTwoLines ? 146 : 154;
+  display->setCursor(8, ssidY);
   display->printf("SSID: %.32s", kSetupWifiSsid);
-  display->setCursor(8, 154);
-  if (kSetupWifiPassword && kSetupWifiPassword[0] != '\0') {
-    const size_t passwordLength = strlen(kSetupWifiPassword);
-    display->printf("PW: %.43s", kSetupWifiPassword);
-    if (passwordLength > 43) {
-      display->setCursor(8, 162);
-      display->print(kSetupWifiPassword + 43);
-    }
-  } else {
-    display->print("Open Wi-Fi");
+  display->setCursor(8, ssidY + 8);
+  display->printf("PW: %.*s", static_cast<int>(kPasswordLineChars),
+                  kSetupWifiPassword);
+  if (passwordNeedsTwoLines) {
+    display->setCursor(8, ssidY + 16);
+    display->print(kSetupWifiPassword + kPasswordLineChars);
   }
 }
 
