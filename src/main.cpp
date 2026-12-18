@@ -24,6 +24,7 @@ constexpr int kDisplayHeight = 170;
 constexpr int kSpeedRightX = 242;
 constexpr int kDisplayPowerPin = 15;
 constexpr int kBacklightPin = 38;
+constexpr int kPreviewButtonPin = 14;
 constexpr int kGpsRxPin = 44;
 constexpr int kGpsTxPin = 43;
 constexpr int kI2cSdaPin = 18;
@@ -32,15 +33,17 @@ constexpr uint32_t kSetupWifiWindowMs =
     static_cast<uint32_t>(SETUP_WIFI_WINDOW_SECONDS) * 1000UL;
 constexpr double kMovingSpeedKmph = 2.0;
 constexpr uint32_t kFixFreshMs = 5000;
+constexpr uint32_t kButtonDebounceMs = 35;
 constexpr uint8_t kMaxSatellites = 32;
 constexpr size_t kNmeaLineSize = 180;
-constexpr uint8_t kCardinalTextSize = 6;
-constexpr uint8_t kDiagonalTextSize = 4;
+constexpr uint8_t kCardinalTextSize = 4;
+constexpr uint8_t kDiagonalTextSize = 3;
 constexpr int kFontCellWidth = 6;
 constexpr int kFontCellHeight = 8;
 constexpr int kHeadingLabelTop = 1;
-constexpr int kHeadingBarHeight = 72;
-constexpr int kHeadingBaselineY = 64;
+constexpr int kHeadingBarHeight = 51;
+constexpr int kHeadingBaselineY = 46;
+constexpr double kPreviewCourseDegrees = 230.0;
 
 struct Satellite {
   uint8_t id = 0;
@@ -63,6 +66,10 @@ uint32_t lastGsaMs = 0;
 char nmeaLine[kNmeaLineSize];
 size_t nmeaLineLength = 0;
 uint32_t setupWifiStartedMs = 0;
+bool previewMode = false;
+int previewButtonLastReading = HIGH;
+int previewButtonStableState = HIGH;
+uint32_t previewButtonChangedAtMs = 0;
 
 Arduino_DataBus *displayBus = new Arduino_ESP32PAR8(
     7 /* DC */, 6 /* CS */, 8 /* WR */, 9 /* RD */,
@@ -180,6 +187,21 @@ bool isMoving() {
          gps.course.age() < kFixFreshMs;
 }
 
+void updatePreviewButton() {
+  const int reading = digitalRead(kPreviewButtonPin);
+  const uint32_t now = millis();
+  if (reading != previewButtonLastReading) {
+    previewButtonLastReading = reading;
+    previewButtonChangedAtMs = now;
+  }
+
+  if (now - previewButtonChangedAtMs >= kButtonDebounceMs &&
+      reading != previewButtonStableState) {
+    previewButtonStableState = reading;
+    if (previewButtonStableState == LOW) previewMode = !previewMode;
+  }
+}
+
 double compassHeadingWithDeclination() {
   double heading = compassDebug.headingDegrees() +
                    appConfig.magneticDeclinationTenths / 10.0;
@@ -194,15 +216,20 @@ const char *cardinalForBearing(int bearing) {
   return directions[((bearing + 22) / 45) % 8];
 }
 
-void drawHeadingScale() {
+void drawHeadingScale(bool preview) {
   display->fillRect(0, 0, kDisplayWidth, kHeadingBarHeight, RGB565_BLACK);
-  const bool moving = isMoving();
-  const bool magneticHeading = !moving && compassDebug.headingValid();
-  const bool headingAvailable = moving || magneticHeading;
-  const double course = moving ? gps.course.deg()
-                               : (magneticHeading ? compassHeadingWithDeclination() : 0.0);
-  const uint16_t headingColor = moving ? RGB565_WHITE
-                                      : (magneticHeading ? RGB565_CYAN : RGB565_DARKGRAY);
+  const bool moving = !preview && isMoving();
+  const bool magneticHeading = !preview && !moving && compassDebug.headingValid();
+  const bool headingAvailable = preview || moving || magneticHeading;
+  const double course = preview ? kPreviewCourseDegrees
+                                : (moving ? gps.course.deg()
+                                          : (magneticHeading
+                                                 ? compassHeadingWithDeclination()
+                                                 : 0.0));
+  const uint16_t headingColor = preview || moving
+                                    ? RGB565_WHITE
+                                    : (magneticHeading ? RGB565_CYAN
+                                                       : RGB565_DARKGRAY);
   display->drawFastHLine(8, kHeadingBaselineY, 304, RGB565_DARKSLATEGRAY);
   for (int bearing = 0; bearing < 360; bearing += 15) {
     double delta = bearing - course;
@@ -233,7 +260,8 @@ void drawHeadingScale() {
   }
 
   if (headingAvailable) {
-    display->fillTriangle(160, 68, 155, 59, 165, 59, headingColor);
+    display->fillTriangle(160, kHeadingBaselineY + 4, 155, kHeadingBaselineY - 5,
+                          165, kHeadingBaselineY - 5, headingColor);
   }
 }
 
@@ -311,9 +339,9 @@ uint32_t satellitesUsed() {
   return 0;
 }
 
-void drawDrivingScreen() {
+void drawDrivingScreen(bool preview) {
   display->fillScreen(RGB565_BLACK);
-  drawHeadingScale();
+  drawHeadingScale(preview);
 
   const uint32_t used = satellitesUsed();
   drawSatelliteIcon(23, 83, RGB565_GREENYELLOW);
@@ -343,7 +371,12 @@ void drawDrivingScreen() {
   display->setCursor(253, 100);
   display->print(appConfig.imperialUnits ? "mph" : "km/h");
 
-  if (hasRecentFix()) {
+  if (preview) {
+    display->setTextSize(1);
+    display->setTextColor(RGB565_CYAN);
+    display->setCursor(253, 128);
+    display->print("PREVIEW");
+  } else if (hasRecentFix()) {
     const double lat = gps.location.lat();
     const double lon = gps.location.lng();
     display->setTextSize(1);
@@ -466,8 +499,8 @@ void drawAcquisitionScreen(uint32_t gpsBytesPerSecond) {
 }
 
 void drawScreen(uint32_t gpsBytesPerSecond) {
-  if (hasRecentFix()) {
-    drawDrivingScreen();
+  if (previewMode || hasRecentFix()) {
+    drawDrivingScreen(previewMode);
   } else {
     drawAcquisitionScreen(gpsBytesPerSecond);
   }
@@ -480,6 +513,11 @@ void setup() {
   delay(250);
 
   loadAppConfig(appConfig);
+
+  pinMode(kPreviewButtonPin, INPUT_PULLUP);
+  previewButtonLastReading = digitalRead(kPreviewButtonPin);
+  previewButtonStableState = previewButtonLastReading;
+  previewButtonChangedAtMs = millis();
 
   pinMode(kDisplayPowerPin, OUTPUT);
   digitalWrite(kDisplayPowerPin, HIGH);
@@ -526,6 +564,8 @@ void setup() {
 void loop() {
   static uint32_t lastReport = millis();
   static uint32_t gpsBytes = 0;
+
+  updatePreviewButton();
 
   while (Serial1.available() > 0) {
     const char incoming = static_cast<char>(Serial1.read());
