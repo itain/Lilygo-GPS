@@ -18,6 +18,9 @@ not yet confirmed. A GY-86 may later provide barometer data.
 - `TinyGPSPlus` is included as the initial NMEA parser dependency.
 - `Arduino_GFX` drives the built-in ST7789 display in landscape (320 × 170).
   The project must initialize display power (GPIO 15) and backlight (GPIO 38).
+  Rendering uses one full-screen `Arduino_Canvas` framebuffer and flushes each
+  completed frame over the CPU-driven 8-bit parallel bus; this path does not use
+  DMA.
 - The onboard user button (GPIO 14, active low) toggles a driving-screen preview
   with a sample heading, so the display layout can be checked without a GPS fix.
 - No button is required for configuration: the Wi-Fi setup AP starts at boot

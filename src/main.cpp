@@ -76,12 +76,15 @@ Arduino_DataBus *displayBus = new Arduino_ESP32PAR8(
     39 /* D0 */, 40 /* D1 */, 41 /* D2 */, 42 /* D3 */,
     45 /* D4 */, 46 /* D5 */, 47 /* D6 */, 48 /* D7 */);
 
-Arduino_GFX *display = new Arduino_ST7789(
+Arduino_GFX *displayPanel = new Arduino_ST7789(
     displayBus, 5 /* RST */, 1 /* landscape rotation */, true /* IPS */,
     kDisplayHeight /* panel width before rotation */,
     kDisplayWidth /* panel height before rotation */,
     35 /* column offset 1 */, 0 /* row offset 1 */,
     35 /* column offset 2 */, 0 /* row offset 2 */);
+
+Arduino_Canvas *display =
+    new Arduino_Canvas(kDisplayWidth, kDisplayHeight, displayPanel);
 
 bool isSatelliteUsed(uint8_t id) {
   for (uint8_t i = 0; i < satelliteUsedCount; ++i) {
@@ -504,6 +507,7 @@ void drawScreen(uint32_t gpsBytesPerSecond) {
   } else {
     drawAcquisitionScreen(gpsBytesPerSecond);
   }
+  display->flush();
 }
 }  // namespace
 
@@ -539,6 +543,7 @@ void setup() {
   }
 
   display->fillScreen(RGB565_BLACK);
+  display->flush();
   if (setupPortal.begin(appConfig)) {
     setupWifiStartedMs = millis();
 #if DEBUG_NMEA || DEBUG_COMPASS
